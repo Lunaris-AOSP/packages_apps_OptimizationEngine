@@ -17,6 +17,7 @@ import com.lunaris.optimizer.ui.OptimizerTheme
 class MainActivity : ComponentActivity() {
 
     private val viewModel: OptimizerViewModel by viewModels()
+    private val diagnosticsViewModel: DiagnosticsViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,7 +25,11 @@ class MainActivity : ComponentActivity() {
         window.isNavigationBarContrastEnforced = false
         setContent {
             OptimizerTheme {
-                OptimizerScreen(viewModel = viewModel, onBack = { finish() })
+                OptimizerScreen(
+                    viewModel = viewModel,
+                    diagnosticsViewModel = diagnosticsViewModel,
+                    onBack = { finish() },
+                )
             }
         }
     }

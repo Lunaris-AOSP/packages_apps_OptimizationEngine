@@ -2,5 +2,6 @@
 <permissions>
     <privapp-permissions package="com.lunaris.optimizer">
         <permission name="android.permission.MANAGE_DEVICE_OPTIMIZATION" />
+        <permission name="android.permission.DUMP" />
     </privapp-permissions>
 </permissions>

@@ -75,14 +75,32 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.android.axion.compose.preferences.ExpressiveSwitch
+import com.lunaris.optimizer.DiagnosticsViewModel
 import com.lunaris.optimizer.OptimizerUiState
 import com.lunaris.optimizer.OptimizerViewModel
 import com.lunaris.optimizer.R
 import com.lunaris.optimizer.model.*
 
-private enum class Screen { MAIN, TOOLS, RESULTS, APP_CACHE, DATA_CACHE, RARE_APPS, RESOURCES, DEXOPT, PER_APP_DEXOPT }
+internal enum class Screen {
+    MAIN, HEALTH, TOOLS, RESULTS, APP_CACHE, DATA_CACHE, RARE_APPS, RESOURCES, DEXOPT, PER_APP_DEXOPT,
+    PROCESSOR, MEMORY, THERMAL, STORAGE, TRACKING, SYSTEM_SERVER, HEAP,
+}
 
-private val Screen.isTopLevel: Boolean get() = this == Screen.MAIN || this == Screen.TOOLS
+private val TopLevelScreens = listOf(Screen.MAIN, Screen.HEALTH, Screen.TOOLS)
+
+private val Screen.isTopLevel: Boolean get() = this in TopLevelScreens
+
+private val Screen.diagnosticsSection: DiagnosticsSection? get() = when (this) {
+    Screen.HEALTH -> DiagnosticsSection.OVERVIEW
+    Screen.PROCESSOR -> DiagnosticsSection.PROCESSOR
+    Screen.MEMORY -> DiagnosticsSection.MEMORY
+    Screen.THERMAL -> DiagnosticsSection.THERMAL
+    Screen.STORAGE -> DiagnosticsSection.STORAGE
+    Screen.TRACKING -> DiagnosticsSection.TRACKING
+    Screen.SYSTEM_SERVER -> DiagnosticsSection.SYSTEM_SERVER
+    Screen.HEAP -> DiagnosticsSection.HEAP
+    else -> null
+}
 
 private val BackStackSaver = listSaver<List<Screen>, String>(
     save = { stack -> stack.map { it.name } },
@@ -103,8 +121,13 @@ private fun tabTransition(motion: MotionScheme): ContentTransform =
         fadeOut(motion.fastEffectsSpec())
 
 @Composable
-fun OptimizerScreen(viewModel: OptimizerViewModel, onBack: () -> Unit) {
+fun OptimizerScreen(
+    viewModel: OptimizerViewModel,
+    diagnosticsViewModel: DiagnosticsViewModel,
+    onBack: () -> Unit,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val diagnostics by diagnosticsViewModel.uiState.collectAsStateWithLifecycle()
     var backStack by rememberSaveable(stateSaver = BackStackSaver) { mutableStateOf(listOf(Screen.MAIN)) }
     val screen = backStack.last()
     LifecycleStartEffect(screen, viewModel) {
@@ -115,17 +138,21 @@ fun OptimizerScreen(viewModel: OptimizerViewModel, onBack: () -> Unit) {
             viewModel.setDexoptScreenActive(false)
         }
     }
+    LifecycleStartEffect(screen, diagnosticsViewModel) {
+        diagnosticsViewModel.setSection(screen.diagnosticsSection)
+        onStopOrDispose { diagnosticsViewModel.setSection(null) }
+    }
     val navigateBack: () -> Unit = {
         if (backStack.size > 1) backStack = backStack.dropLast(1) else onBack()
     }
     BackHandler(enabled = backStack.size > 1, onBack = navigateBack)
     val pageStates = rememberSaveableStateHolder()
-    val selectedTab = if (Screen.TOOLS in backStack) 1 else 0
-    val navigationSegments = rememberElasticSegments(2, selectedTab)
+    val selectedTab = TopLevelScreens.indexOfLast { it in backStack }.coerceAtLeast(0)
+    val navigationSegments = rememberElasticSegments(TopLevelScreens.size, selectedTab, elasticity = 0.6f)
     val bottomBar: @Composable () -> Unit = {
         FloatingBottomNavigation(selectedTab, navigationSegments) {
             if (backStack.last().isTopLevel) {
-                backStack = if (it == 0) listOf(Screen.MAIN) else listOf(Screen.MAIN, Screen.TOOLS)
+                backStack = if (it == 0) listOf(Screen.MAIN) else listOf(Screen.MAIN, TopLevelScreens[it])
             }
         }
     }
@@ -158,6 +185,9 @@ fun OptimizerScreen(viewModel: OptimizerViewModel, onBack: () -> Unit) {
                         val tabNavigate: (Screen) -> Unit = { next -> if (backStack.last() == tab) navigate(next) }
                         when (tab) {
                             Screen.MAIN -> MainScreen(state, viewModel, tabBack, padding.calculateBottomPadding(), tabNavigate)
+                            Screen.HEALTH -> HealthScreen(
+                                diagnostics, diagnosticsViewModel, tabBack, padding.calculateBottomPadding(), tabNavigate,
+                            )
                             Screen.TOOLS -> ToolsScreen(tabBack, padding.calculateBottomPadding(), tabNavigate)
                             else -> Unit
                         }
@@ -174,6 +204,13 @@ fun OptimizerScreen(viewModel: OptimizerViewModel, onBack: () -> Unit) {
                     Screen.RESOURCES -> ResourceScreen(state, viewModel, pageBack)
                     Screen.DEXOPT -> DexoptAppsScreen(state.run, pageBack)
                     Screen.PER_APP_DEXOPT -> PerAppDexoptScreen(state, viewModel, pageBack)
+                    Screen.PROCESSOR -> ProcessorScreen(diagnostics, diagnosticsViewModel, pageBack)
+                    Screen.MEMORY -> MemoryScreen(diagnostics, diagnosticsViewModel, pageBack)
+                    Screen.THERMAL -> ThermalScreen(diagnostics, diagnosticsViewModel, pageBack)
+                    Screen.STORAGE -> StorageScreen(diagnostics, diagnosticsViewModel, pageBack)
+                    Screen.TRACKING -> TrackingScreen(diagnostics, diagnosticsViewModel, pageBack)
+                    Screen.SYSTEM_SERVER -> SystemServerScreen(diagnostics, diagnosticsViewModel, pageBack)
+                    Screen.HEAP -> HeapScreen(diagnostics, diagnosticsViewModel, pageBack)
                     else -> Unit
                 }
             }
@@ -1088,6 +1125,15 @@ private fun ToolNavigationCard(
     detail: String,
     shape: Shape,
     open: () -> Unit,
+) = ToolNavigationCard({ Icon(icon, null) }, title, detail, shape, open)
+
+@Composable
+internal fun ToolNavigationCard(
+    icon: @Composable () -> Unit,
+    title: String,
+    detail: String,
+    shape: Shape,
+    open: () -> Unit,
 ) {
     Card(
         onClick = hapticClick(open),
@@ -1100,7 +1146,7 @@ private fun ToolNavigationCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            OptionIconBackground { Icon(icon, null) }
+            OptionIconBackground(content = icon)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMediumEmphasized)
                 Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1188,13 +1234,13 @@ private fun ActionCard(
 }
 
 @Composable
-private fun maintenanceCardColors() = CardDefaults.cardColors(
+internal fun maintenanceCardColors() = CardDefaults.cardColors(
     containerColor = MaterialTheme.colorScheme.surfaceBright,
     contentColor = MaterialTheme.colorScheme.onSurface,
 )
 
 @Composable
-private fun OptionIconBackground(enabled: Boolean = true, content: @Composable () -> Unit) {
+internal fun OptionIconBackground(enabled: Boolean = true, content: @Composable () -> Unit) {
     Surface(
         modifier = Modifier.size(44.dp),
         shape = MaterialTheme.shapes.medium,
@@ -1216,7 +1262,7 @@ private fun ActionIcon(action: Action) {
 }
 
 @Composable
-private fun ToggleRow(
+internal fun ToggleRow(
     title: String,
     detail: String,
     checked: Boolean,
@@ -1276,7 +1322,7 @@ private fun ToggleRow(
 }
 
 @Composable
-private fun SectionHeading(title: String) = Text(
+internal fun SectionHeading(title: String) = Text(
     title,
     style = MaterialTheme.typography.titleLargeEmphasized,
     modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).semantics { heading() },
@@ -1362,7 +1408,7 @@ private fun Metric(
 }
 
 @Composable
-private fun NavigationChevron() {
+internal fun NavigationChevron() {
     Icon(
         painterResource(R.drawable.ic_chevron_right),
         contentDescription = null,
@@ -1372,7 +1418,7 @@ private fun NavigationChevron() {
 }
 
 @Composable
-private fun ErrorCard(message: String, retry: () -> Unit) {
+internal fun ErrorCard(message: String, retry: () -> Unit) {
     Card(
         Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,

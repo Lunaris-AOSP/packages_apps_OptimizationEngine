@@ -8,6 +8,7 @@
 package com.lunaris.optimizer.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -23,8 +24,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
@@ -38,6 +41,9 @@ fun HealthGauge(
     label: String,
     modifier: Modifier = Modifier,
     active: Boolean = false,
+    icon: ImageVector = Icons.Default.Build,
+    color: Color = MaterialTheme.colorScheme.primary,
+    valueText: ((Float) -> String)? = null,
 ) {
     val target = progress?.coerceIn(0f, 1f) ?: 0f
     val motion = MaterialTheme.motionScheme
@@ -51,7 +57,11 @@ fun HealthGauge(
         animationSpec = motion.defaultEffectsSpec(),
         label = "maintenanceWaveAmplitude",
     )
-    val primary = MaterialTheme.colorScheme.primary
+    val indicatorColor by animateColorAsState(
+        color,
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "gaugeColor",
+    )
     val locale = LocalConfiguration.current.locales[0]
     val percentFormat = remember(locale) { NumberFormat.getPercentInstance(locale) }
     Column(
@@ -73,11 +83,11 @@ fun HealthGauge(
                 Surface(
                     modifier = Modifier.size(104.dp),
                     shape = MaterialShapes.Cookie9Sided.toShape(),
-                    color = primary,
+                    color = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary,
                 ) {
                     Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.Build, contentDescription = null, modifier = Modifier.size(44.dp))
+                        Icon(icon, contentDescription = null, modifier = Modifier.size(44.dp))
                     }
                 }
             } else {
@@ -97,7 +107,7 @@ fun HealthGauge(
                         CircularWavyProgressIndicator(
                             progress = { value },
                             modifier = Modifier.fillMaxSize().padding(8.dp).clearAndSetSemantics {},
-                            color = primary,
+                            color = indicatorColor,
                             trackColor = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.12f),
                             stroke = stroke,
                             trackStroke = stroke,
@@ -105,7 +115,7 @@ fun HealthGauge(
                             waveSpeed = if (active) 16.dp else 0.dp,
                         )
                         Text(
-                            percentFormat.format(value.toDouble()),
+                            valueText?.invoke(value) ?: percentFormat.format(value.toDouble()),
                             style = numberStyle,
                             maxLines = 1,
                             modifier = Modifier.clearAndSetSemantics {},

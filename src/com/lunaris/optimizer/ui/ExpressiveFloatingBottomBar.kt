@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,6 +33,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.lunaris.optimizer.R
 
@@ -49,7 +51,7 @@ internal fun FloatingBottomNavigation(selectedTab: Int, segments: ElasticSegment
 
 @Composable
 fun ExpressiveFloatingBottomBar(selectedTab: Int, onTabSelected: (Int) -> Unit) {
-    ExpressiveFloatingBottomBar(selectedTab, rememberElasticSegments(2, selectedTab), onTabSelected)
+    ExpressiveFloatingBottomBar(selectedTab, rememberElasticSegments(3, selectedTab, elasticity = 0.6f), onTabSelected)
 }
 
 @Composable
@@ -59,7 +61,7 @@ private fun ExpressiveFloatingBottomBar(selectedTab: Int, segments: ElasticSegme
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
         shadowElevation = 6.dp,
-        modifier = Modifier.widthIn(max = 360.dp).fillMaxWidth(),
+        modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
     ) {
         Row(
             modifier = Modifier.padding(8.dp).heightIn(min = 52.dp).selectableGroup(),
@@ -74,11 +76,18 @@ private fun ExpressiveFloatingBottomBar(selectedTab: Int, segments: ElasticSegme
                 modifier = Modifier.weight(segments.weights[0]),
             )
             FloatingNavItem(
-                label = stringResource(R.string.nav_extra),
-                icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                label = stringResource(R.string.nav_health),
+                icon = { Icon(Icons.Rounded.Favorite, contentDescription = null) },
                 selected = selectedTab == 1,
                 onClick = { segments.tap(1); onTabSelected(1) },
                 modifier = Modifier.weight(segments.weights[1]),
+            )
+            FloatingNavItem(
+                label = stringResource(R.string.nav_extra),
+                icon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
+                selected = selectedTab == 2,
+                onClick = { segments.tap(2); onTabSelected(2) },
+                modifier = Modifier.weight(segments.weights[2]),
             )
         }
     }
@@ -112,7 +121,7 @@ private fun FloatingNavItem(
     Surface(modifier = modifier, shape = CircleShape, color = containerColor, contentColor = contentColor) {
         val itemModifier = Modifier.clip(CircleShape)
             .selectable(selected = selected, role = Role.Tab, onClick = hapticSegment(onClick))
-            .fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp)
+            .fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 8.dp)
         val labelStyle = if (selected) MaterialTheme.typography.labelLargeEmphasized
             else MaterialTheme.typography.labelLarge
         val scaledIcon: @Composable () -> Unit = {
@@ -134,7 +143,7 @@ private fun FloatingNavItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 scaledIcon()
-                Text(label, style = labelStyle)
+                Text(label, style = labelStyle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
