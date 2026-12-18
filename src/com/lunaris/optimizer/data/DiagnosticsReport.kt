@@ -10,6 +10,7 @@ package com.lunaris.optimizer.data
 import android.os.Build
 import com.lunaris.optimizer.model.HealthReport
 import com.lunaris.optimizer.model.HeapSnapshot
+import com.lunaris.optimizer.model.HeapTarget
 import com.lunaris.optimizer.model.SystemReading
 import com.lunaris.optimizer.model.SystemServerReading
 import com.lunaris.optimizer.model.TrackingReading
@@ -22,7 +23,7 @@ internal fun diagnosticsReport(
     health: HealthReport?,
     server: SystemServerReading?,
     tracking: TrackingReading,
-    heap: HeapSnapshot?,
+    heaps: List<Pair<HeapTarget, HeapSnapshot>>,
 ): String = buildString {
     fun section(title: String) { appendLine(); appendLine("== $title ==") }
     appendLine("System Engine diagnostics")
@@ -85,8 +86,8 @@ internal fun diagnosticsReport(
                 "threads ${process.threadsAtStart} -> ${process.threads} ${process.flags.joinToString { it.key }}")
         }
     }
-    heap?.let { snapshot ->
-        section("SYSTEMUI HEAP")
+    heaps.forEach { (target, snapshot) ->
+        section("${target.key.uppercase(Locale.US)} HEAP")
         val analysis = snapshot.analysis
         appendLine("Captured: " + DateFormat.getDateTimeInstance().format(Date(snapshot.capturedAt)))
         appendLine("Java: ${analysis.totalBytes / 1024} KB in ${analysis.totalObjects} objects")

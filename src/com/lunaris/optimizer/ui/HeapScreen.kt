@@ -51,6 +51,7 @@ import com.lunaris.optimizer.R
 import com.lunaris.optimizer.model.HeapBitmap
 import com.lunaris.optimizer.model.HeapSnapshot
 import com.lunaris.optimizer.model.HeapState
+import com.lunaris.optimizer.model.HeapTarget
 import com.lunaris.optimizer.model.busy
 import java.text.NumberFormat
 import java.util.Date
@@ -65,8 +66,10 @@ private const val MaxClassRows = 40
 internal fun HeapScreen(state: DiagnosticsUiState, viewModel: DiagnosticsViewModel, onBack: () -> Unit) {
     var includeImages by rememberSaveable { mutableStateOf(false) }
     var view by rememberSaveable { mutableStateOf(HeapView.CLASSES) }
-    val heap = state.heap
-    val snapshot = (heap as? HeapState.Done)?.snapshot
+    var target by rememberSaveable { mutableStateOf(HeapTarget.SYSTEM_UI) }
+    val current = state.heap(target)
+    val heap = current.heap
+    val snapshot = current.snapshot
     val growth = snapshot?.deltas.orEmpty().filter { it.bytesDelta > 0 }.take(MaxClassRows)
     val classes = snapshot?.analysis?.classes.orEmpty().take(MaxClassRows)
     val bitmaps = snapshot?.analysis?.bitmaps.orEmpty()
@@ -82,8 +85,8 @@ internal fun HeapScreen(state: DiagnosticsUiState, viewModel: DiagnosticsViewMod
                     snapshot != null -> R.string.heap_capture_again
                     else -> R.string.heap_capture
                 }),
-                onClick = hapticConfirm { viewModel.captureHeap(includeImages) },
-                enabled = !heap.busy && state.heapExport != ExportStatus.SAVING,
+                onClick = hapticConfirm { viewModel.captureHeap(target, includeImages) },
+                enabled = !state.heapBusy,
             ) { active ->
                 if (active) CircularWavyProgressIndicator(
                     modifier = Modifier.fillMaxSize(),
@@ -103,6 +106,20 @@ internal fun HeapScreen(state: DiagnosticsUiState, viewModel: DiagnosticsViewMod
                 modifier = Modifier.padding(bottom = 16.dp),
             )
         }
+        item(key = "targets") {
+            FlowRow(
+                Modifier.padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                HeapTarget.entries.forEach { option ->
+                    FilterChip(
+                        selected = option == target,
+                        onClick = hapticClick { target = option },
+                        label = { Text(stringResource(targetLabel(option))) },
+                    )
+                }
+            }
+        }
         item(key = "images") {
             Card(
                 Modifier.fillMaxWidth().padding(bottom = 16.dp),
@@ -114,16 +131,16 @@ internal fun HeapScreen(state: DiagnosticsUiState, viewModel: DiagnosticsViewMod
                         stringResource(R.string.heap_images),
                         stringResource(R.string.heap_images_detail),
                         includeImages,
-                        !heap.busy,
+                        !state.heapBusy,
                         icon = { Icon(painterResource(R.drawable.ic_grid_view), null) },
                     ) { includeImages = it }
                 }
             }
         }
-        if (heap.busy || heap is HeapState.Failed) item(key = "progress") { HeapProgress(heap) }
+        if (heap.busy || heap is HeapState.Failed) item(key = "progress") { HeapProgress(target, heap) }
         if (snapshot != null) {
             item(key = "summary") {
-                HeapSummary(snapshot, state.heapExport, viewModel)
+                HeapSummary(target, snapshot, current.export, !state.heapBusy, viewModel)
                 Spacer(Modifier.height(20.dp))
             }
             item(key = "views") {
@@ -193,10 +210,15 @@ internal fun HeapScreen(state: DiagnosticsUiState, viewModel: DiagnosticsViewMod
     }
 }
 
+private fun targetLabel(target: HeapTarget): Int = when (target) {
+    HeapTarget.SYSTEM_UI -> R.string.heap_target_system_ui
+    HeapTarget.LAUNCHER -> R.string.heap_target_launcher
+}
+
 private fun formatCount(value: Long): String = NumberFormat.getIntegerInstance().format(value)
 
 @Composable
-private fun HeapProgress(heap: HeapState) {
+private fun HeapProgress(target: HeapTarget, heap: HeapState) {
     if (heap is HeapState.Failed) {
         Surface(
             Modifier.fillMaxWidth().padding(bottom = 16.dp),
@@ -217,7 +239,8 @@ private fun HeapProgress(heap: HeapState) {
     val analyzing = heap as? HeapState.Analyzing
     DiagnosticsPanel(Modifier.padding(bottom = 16.dp)) {
         Text(
-            stringResource(if (analyzing == null) R.string.heap_capturing else R.string.heap_analyzing),
+            if (analyzing == null) stringResource(R.string.heap_capturing, stringResource(targetLabel(target)))
+            else stringResource(R.string.heap_analyzing),
             style = MaterialTheme.typography.titleMediumEmphasized,
             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
         )
@@ -232,12 +255,18 @@ private fun HeapProgress(heap: HeapState) {
 }
 
 @Composable
-private fun HeapSummary(snapshot: HeapSnapshot, export: ExportStatus, viewModel: DiagnosticsViewModel) {
+private fun HeapSummary(
+    target: HeapTarget,
+    snapshot: HeapSnapshot,
+    export: ExportStatus,
+    enabled: Boolean,
+    viewModel: DiagnosticsViewModel,
+) {
     val context = LocalContext.current
     val analysis = snapshot.analysis
     val launcher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream"),
-    ) { uri -> if (uri != null) viewModel.exportHeap(uri) }
+    ) { uri -> if (uri != null) viewModel.exportHeap(target, uri) }
     DiagnosticsPanel {
         Text(stringResource(R.string.heap_java), style = MaterialTheme.typography.titleMediumEmphasized)
         Text(
@@ -262,12 +291,12 @@ private fun HeapSummary(snapshot: HeapSnapshot, export: ExportStatus, viewModel:
             FilledTonalButton(
                 onClick = hapticClick {
                     try {
-                        launcher.launch(exportName("systemui", "hprof"))
+                        launcher.launch(exportName(target.key, "hprof"))
                     } catch (_: ActivityNotFoundException) {
-                        viewModel.heapExportUnavailable()
+                        viewModel.heapExportUnavailable(target)
                     }
                 },
-                enabled = export != ExportStatus.SAVING,
+                enabled = enabled,
                 shapes = ButtonDefaults.shapes(),
             ) {
                 Icon(painterResource(R.drawable.ic_download), null, Modifier.size(18.dp))
@@ -278,8 +307,8 @@ private fun HeapSummary(snapshot: HeapSnapshot, export: ExportStatus, viewModel:
                 )
             }
             OutlinedButton(
-                onClick = hapticReject(viewModel::clearHeap),
-                enabled = export != ExportStatus.SAVING,
+                onClick = hapticReject { viewModel.clearHeap(target) },
+                enabled = enabled,
                 shapes = ButtonDefaults.shapes(),
             ) {
                 Icon(Icons.Default.Delete, null, Modifier.size(18.dp))

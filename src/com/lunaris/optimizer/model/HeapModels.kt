@@ -8,6 +8,11 @@ package com.lunaris.optimizer.model
 
 import java.io.File
 
+enum class HeapTarget(val key: String) {
+    SYSTEM_UI("systemui"),
+    LAUNCHER("launcher"),
+}
+
 data class HeapClassStat(val name: String, val count: Int, val bytes: Long)
 
 class HeapBitmap(

@@ -15,6 +15,7 @@ import com.lunaris.optimizer.data.diagnosticsReport
 import com.lunaris.optimizer.model.DiagnosticsSection
 import com.lunaris.optimizer.model.HealthReport
 import com.lunaris.optimizer.model.HeapState
+import com.lunaris.optimizer.model.HeapTarget
 import com.lunaris.optimizer.model.SystemReading
 import com.lunaris.optimizer.model.SystemServerReading
 import com.lunaris.optimizer.model.TrackingReading
@@ -31,6 +32,10 @@ import kotlinx.coroutines.launch
 
 enum class ExportStatus { NONE, SAVING, SAVED, FAILED }
 
+data class HeapUiState(val heap: HeapState = HeapState.Idle, val export: ExportStatus = ExportStatus.NONE) {
+    val snapshot get() = (heap as? HeapState.Done)?.snapshot
+}
+
 data class DiagnosticsUiState(
     val readings: List<SystemReading> = emptyList(),
     val batteryCelsius: Float? = null,
@@ -39,13 +44,18 @@ data class DiagnosticsUiState(
     val serverCpu: List<Float> = emptyList(),
     val tracking: TrackingReading = TrackingReading(),
     val trackingBusy: Boolean = false,
-    val heap: HeapState = HeapState.Idle,
+    val heaps: Map<HeapTarget, HeapUiState> = HeapTarget.entries.associateWith { HeapUiState() },
     val reportExport: ExportStatus = ExportStatus.NONE,
-    val heapExport: ExportStatus = ExportStatus.NONE,
     val error: String? = null,
 ) {
     val latest get() = readings.lastOrNull()
     val sampled get() = readings.filter { it.sampled }
+    val heapBusy get() = heaps.values.any { it.heap.busy || it.export == ExportStatus.SAVING }
+
+    fun heap(target: HeapTarget): HeapUiState = heaps.getValue(target)
+
+    fun withHeap(target: HeapTarget, change: HeapUiState.() -> HeapUiState): DiagnosticsUiState =
+        copy(heaps = heaps + (target to heap(target).change()))
 }
 
 class DiagnosticsViewModel(application: Application) : AndroidViewModel(application) {
@@ -162,32 +172,32 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    fun captureHeap(includeImages: Boolean) {
-        if (heapJob?.isActive == true || state.value.heapExport == ExportStatus.SAVING) return
-        state.update { it.copy(heap = HeapState.Capturing, heapExport = ExportStatus.NONE) }
+    fun captureHeap(target: HeapTarget, includeImages: Boolean) {
+        if (heapJob?.isActive == true || state.value.heapBusy) return
+        state.update { it.withHeap(target) { HeapUiState(HeapState.Capturing) } }
         heapJob = viewModelScope.launch {
             val result = try {
-                HeapState.Done(heapCapture.capture(includeImages) { progress ->
-                    state.update { it.copy(heap = progress) }
+                HeapState.Done(heapCapture.capture(target, includeImages) { progress ->
+                    state.update { it.withHeap(target) { copy(heap = progress) } }
                 })
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 HeapState.Failed(e.message ?: e.javaClass.simpleName)
             }
-            state.update { it.copy(heap = result) }
+            state.update { it.withHeap(target) { copy(heap = result) } }
         }
     }
 
-    fun clearHeap() {
-        if (state.value.heap.busy || state.value.heapExport == ExportStatus.SAVING) return
-        state.update { it.copy(heap = HeapState.Idle, heapExport = ExportStatus.NONE) }
-        heapJob = viewModelScope.launch { heapCapture.clear() }
+    fun clearHeap(target: HeapTarget) {
+        if (heapJob?.isActive == true || state.value.heapBusy) return
+        state.update { it.withHeap(target) { HeapUiState() } }
+        heapJob = viewModelScope.launch { heapCapture.clear(target) }
     }
 
-    fun exportHeap(uri: Uri) {
-        val snapshot = (state.value.heap as? HeapState.Done)?.snapshot ?: return
-        export({ status -> copy(heapExport = status) }) { repository.copyFile(uri, snapshot.file) }
+    fun exportHeap(target: HeapTarget, uri: Uri) {
+        val snapshot = state.value.heap(target).snapshot ?: return
+        export({ status -> withHeap(target) { copy(export = status) } }) { repository.copyFile(uri, snapshot.file) }
     }
 
     fun exportReport(uri: Uri) = export({ status -> copy(reportExport = status) }) {
@@ -198,7 +208,7 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
             health = current.health,
             server = server ?: current.server,
             tracking = current.tracking,
-            heap = (current.heap as? HeapState.Done)?.snapshot,
+            heaps = current.heaps.mapNotNull { (target, heap) -> heap.snapshot?.let { target to it } },
         ))
     }
 
@@ -211,7 +221,8 @@ class DiagnosticsViewModel(application: Application) : AndroidViewModel(applicat
 
     fun reportExportUnavailable() = state.update { it.copy(reportExport = ExportStatus.FAILED) }
 
-    fun heapExportUnavailable() = state.update { it.copy(heapExport = ExportStatus.FAILED) }
+    fun heapExportUnavailable(target: HeapTarget) =
+        state.update { it.withHeap(target) { copy(export = ExportStatus.FAILED) } }
 
     private fun export(mark: DiagnosticsUiState.(ExportStatus) -> DiagnosticsUiState, write: suspend () -> Unit) {
         state.update { it.mark(ExportStatus.SAVING) }
